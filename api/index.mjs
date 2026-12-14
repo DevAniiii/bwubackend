@@ -17,6 +17,17 @@
  * shapes back to the path Express expects (`/api/v1/auth/session`). The
  * capture parameter is stripped so route-level query validation never sees it.
  *
+ * ## Why `request.query` is removed as well
+ *
+ * Rebuilding `request.url` is not enough. Vercel's Node runtime installs its
+ * own lazy `query` property on the request (`addHelpers` ->
+ * `setLazyProp(req, 'query', ...)`) and that parser closes over `request.url`
+ * as it was *before* this adapter runs. Because it is an **own** property, it
+ * shadows Express's `query` getter, so validation would read the raw
+ * `__ams_path` capture parameter instead of the corrected URL — a strict
+ * schema then answers `422 Unrecognized key "__ams_path"`. Deleting the own
+ * property lets Express parse the rewritten URL.
+ *
  * ## Why the import is static
  *
  * A static import is followed by the bundler, so `dist/serverless.js` is
@@ -43,6 +54,14 @@ export default function vercelHandler(request, response) {
     const query = url.searchParams.toString();
     const path = captured.replace(/^\/+/, "");
     request.url = `/api/${path}${query ? `?${query}` : ""}`;
+
+    /**
+     * Drop the runtime's pre-computed query (see the file header). `delete`
+     * would throw if the property were non-configurable; `Reflect.deleteProperty`
+     * simply reports failure, and Express still parses the corrected URL via
+     * its own getter when the own property is gone.
+     */
+    Reflect.deleteProperty(request, "query");
   }
 
   return handler(request, response);
